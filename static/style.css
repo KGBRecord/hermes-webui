@@ -6191,6 +6191,11 @@ main.main > #mainPlugin{display:none;}
 .project-chip.active{background:var(--accent-bg);color:var(--accent-text);border-color:var(--accent-bg);}
 .project-chip.group-toggle{font-weight:700;margin-right:4px;}
 .project-chip.group-toggle.active{background:var(--accent);color:#fff;border-color:var(--accent);}
+/* Minimal sidebar: only the Group toggle stays; project, source and #tag pills are hidden. */
+.project-bar .project-chip:not(.group-toggle),
+.project-bar .project-chip-add,
+.project-bar button:not(.group-toggle){display:none !important;}
+.session-source-chip,.session-tag{display:none !important;}
 .project-chip.long-pressing{background:var(--accent-bg);color:var(--accent-text);border-color:var(--accent-bg-strong);transform:scale(1.05);}
 .project-chip-quick-create{
   border:1px solid transparent;
