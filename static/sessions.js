@@ -11215,11 +11215,21 @@ function renderSessionListFromCache(){
       if(!_byProject.has(pid)) _byProject.set(pid,[]);
       _byProject.get(pid).push(s);
     }
-    const _projectGroups=[..._byProject.entries()].map(([pid,items])=>{
+    // Same projects and order as Hermes Desktop (server `order`), including empty ones.
+    const _projectGroups=[];
+    const _seenPid=new Set();
+    const _ordered=[...(_allProjects||[])].filter(p=>p.source==='hermes')
+      .sort((a,b)=>(a.order??1e9)-(b.order??1e9));
+    for(const proj of _ordered){
+      _seenPid.add(proj.project_id);
+      const items=_byProject.get(proj.project_id)||[];
+      _projectGroups.push({pid:proj.project_id,items,label:proj.name,color:proj.color});
+    }
+    for(const [pid,items] of _byProject.entries()){
+      if(_seenPid.has(pid)) continue;
       const proj=_projById.get(pid);
-      return {pid,items,label:(proj&&proj.name)||t('project_picker_none'),color:proj&&proj.color,
-              ts:Math.max(...items.map(x=>_sessionSortTimestampMs(x)||0))};
-    }).sort((a,b)=>b.ts-a.ts);
+      _projectGroups.push({pid,items,label:(proj&&proj.name)||t('project_picker_none'),color:proj&&proj.color});
+    }
     for(const g of _projectGroups){
       groups.push({label:g.label+' ('+g.items.length+')',items:g.items,projectId:g.pid,color:g.color});
     }

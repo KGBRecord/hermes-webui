@@ -2,15 +2,26 @@ import os
 import sqlite3
 import sys
 import time
+from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api import hermes_projects as hp
 
+AGENT = Path(os.path.expanduser("~/.hermes/hermes-agent"))
+needs_agent = pytest.mark.skipif(
+    not (AGENT / "tui_gateway" / "project_tree.py").exists(),
+    reason="Hermes agent checkout with tui_gateway/project_tree.py not available",
+)
 
-def _make_home(tmp_path):
+
+def _make_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
-    home.mkdir()
+    work = tmp_path / "work"
+    for d in (home, work / "outer" / "inner", work / "plain", work / "loose"):
+        d.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / "projects.db")
     db.executescript(
         """
@@ -21,70 +32,100 @@ def _make_home(tmp_path):
             is_primary INTEGER DEFAULT 0, added_at INTEGER, PRIMARY KEY (project_id, path));
         """
     )
-    db.execute("INSERT INTO projects VALUES ('p_a','a','Outer',NULL,NULL,NULL,NULL,NULL,0,0)")
+    db.execute("INSERT INTO projects VALUES ('p_a','a','Outer',NULL,NULL,'#222222',NULL,NULL,0,0)")
     db.execute("INSERT INTO projects VALUES ('p_b','b','Inner',NULL,NULL,'#111111',NULL,NULL,0,0)")
     db.execute("INSERT INTO projects VALUES ('p_c','c','Gone',NULL,NULL,NULL,NULL,NULL,0,1)")
-    for pid, path in (("p_a", "/w/outer"), ("p_b", "/w/outer/inner"), ("p_c", "/w/gone")):
-        db.execute("INSERT INTO project_folders VALUES (?,?,NULL,0,0)", (pid, path))
+    db.execute("INSERT INTO projects VALUES ('p_e','e','Empty',NULL,NULL,NULL,NULL,NULL,0,0)")
+    for pid, path in (
+        ("p_a", work / "outer"), ("p_b", work / "outer" / "inner"),
+        ("p_c", work / "gone"), ("p_e", work / "empty"),
+    ):
+        db.execute("INSERT INTO project_folders VALUES (?,?,NULL,0,0)", (pid, str(path)))
     db.commit()
     db.close()
+    st = sqlite3.connect(home / "state.db")
+    st.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, source TEXT, started_at REAL,"
+        " message_count INTEGER, cwd TEXT, git_repo_root TEXT, git_branch TEXT, archived INTEGER,"
+        " parent_session_id TEXT, last_activity_at REAL)"
+    )
+    rows = [
+        ("s_outer", str(work / "outer" / "x")),
+        ("s_inner", str(work / "outer" / "inner" / "y")),
+        ("s_plain", str(work / "plain")),
+        ("s_plain2", str(work / "plain")),
+        ("s_nocwd", None),
+    ]
+    for i, (sid, cwd) in enumerate(rows):
+        st.execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,NULL,NULL,0,NULL,?)",
+            (sid, sid, "local", 1000 + i, 3, cwd, 2000 + i),
+        )
+    st.commit()
+    st.close()
+    monkeypatch.setenv("HERMES_WEBUI_AGENT_DIR", str(AGENT))
+    hp._CACHE.clear()
     return home
 
 
-def test_deepest_folder_wins_and_archived_ignored(tmp_path):
-    home = _make_home(tmp_path)
-    rows = [
-        {"workspace": "/w/outer/x"},
-        {"workspace": "/w/outer/inner/y"},
-        {"workspace": "/w/outerish"},
-        {"workspace": "/w/gone/z"},
-    ]
+@needs_agent
+def test_membership_matches_hermes_desktop_rules(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    rows = [{"session_id": s} for s in ("s_outer", "s_inner", "s_plain", "s_nocwd")]
     hp.assign(rows, home)
-    assert rows[0]["project_id"] == "hp:p_a"
-    assert rows[1]["project_id"] == "hp:p_b"
-    home_pid = hp.default_project_id(hp.load(home))
-    assert home_pid and home_pid.startswith("hp:")
-    assert rows[2]["project_id"] == home_pid
-    assert rows[3]["project_id"] == home_pid
+    names = {p["project_id"]: p["name"] for p in hp.as_webui_projects(home, "default")}
+    assert names[rows[0]["project_id"]] == "Outer"
+    assert names[rows[1]["project_id"]] == "Inner"
+    assert names[rows[2]["project_id"]] == "plain"
+    assert all(r["project_id"].startswith("hp:") for r in rows)
 
 
-def test_explicit_project_id_is_kept(tmp_path):
-    home = _make_home(tmp_path)
-    row = {"workspace": "/w/outer/x", "project_id": "abc123def456"}
+@needs_agent
+def test_declared_projects_always_listed_even_when_empty(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    names = [p["name"] for p in hp.as_webui_projects(home, "default")]
+    assert "Empty" in names and "Outer" in names
+    assert "Gone" not in names
+
+
+@needs_agent
+def test_declared_before_auto_and_ranked(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    projects = hp.as_webui_projects(home, "default")
+    flags = [p["auto"] for p in projects]
+    assert flags == sorted(flags)
+    assert [p["order"] for p in projects] == list(range(len(projects)))
+    assert all(p["readonly"] and p["source"] == "hermes" for p in projects)
+
+
+@needs_agent
+def test_explicit_project_id_is_kept(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    row = {"session_id": "s_outer", "project_id": "abc123def456"}
     hp.assign([row], home)
     assert row["project_id"] == "abc123def456"
 
 
-def test_projects_are_read_only_virtual(tmp_path):
-    home = _make_home(tmp_path)
-    projects = hp.as_webui_projects(home, "default")
-    assert {p["name"] for p in projects} == {"Outer", "Inner", "~"}
-    assert all(p["project_id"].startswith("hp:") and p["readonly"] for p in projects)
-    assert next(p for p in projects if p["name"] == "Inner")["color"] == "#111111"
+@needs_agent
+def test_unknown_session_still_gets_a_project(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    row = {"session_id": "not-in-state-db"}
+    hp.assign([row], home)
+    assert row["project_id"].startswith("hp:")
 
 
 def test_disabled_and_missing_db(tmp_path, monkeypatch):
-    home = _make_home(tmp_path)
     monkeypatch.setenv("HERMES_WEBUI_HERMES_PROJECTS", "0")
-    assert hp.load(home) == []
+    assert hp.build(tmp_path) == {"projects": [], "owner": {}}
     monkeypatch.delenv("HERMES_WEBUI_HERMES_PROJECTS")
-    assert hp.load(tmp_path / "nowhere") == []
+    assert hp.build(tmp_path / "nowhere") == {"projects": [], "owner": {}}
 
 
-def test_projects_db_is_never_written(tmp_path):
-    home = _make_home(tmp_path)
-    before = (home / "projects.db").read_bytes()
+@needs_agent
+def test_hermes_databases_are_never_written(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    before = {n: (home / n).read_bytes() for n in ("projects.db", "state.db")}
     time.sleep(0.01)
-    hp.load(home)
-    hp.assign([{"workspace": "/w/outer/x"}], home)
-    assert (home / "projects.db").read_bytes() == before
-
-
-def test_every_row_gets_a_project_with_home_default(tmp_path):
-    home = _make_home(tmp_path)
-    rows = [{"workspace": ""}, {"workspace": None}, {"workspace": "/elsewhere/x"}, {}]
-    hp.assign(rows, home)
-    ids = {r["project_id"] for r in rows}
-    assert len(ids) == 1
-    default = next(p for p in hp.as_webui_projects(home, "default") if p["project_id"] in ids)
-    assert default["name"] == "~"
+    hp.as_webui_projects(home, "default")
+    hp.assign([{"session_id": "s_outer"}], home)
+    assert {n: (home / n).read_bytes() for n in before} == before
