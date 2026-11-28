@@ -1003,6 +1003,7 @@ def read_importable_agent_session_rows(
         platform_expr = _optional_col('platform', session_cols)
         archived_expr = _optional_col('archived', session_cols)
         project_id_expr = _optional_col('project_id', session_cols)
+        cwd_expr = _optional_col('cwd', session_cols)
         # Older/minimal state.db schemas can have NO ``messages`` table at all,
         # or a ``messages`` table without a ``session_id`` / ``timestamp`` column.
         # The projection SQL below joins ``messages`` and aggregates
@@ -1209,6 +1210,7 @@ def read_importable_agent_session_rows(
                    {origin_user_id_expr},
                    {platform_expr},
                    {project_id_expr},
+                   {cwd_expr},
                    {parent_expr},
                    {ended_expr},
                    {end_reason_expr},

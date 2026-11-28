@@ -11191,19 +11191,26 @@ function renderSessionListFromCache(){
       if(typeof console!=='undefined'&&console.warn) console.warn('hermes: date-group collapse state could not be persisted', e);
     }
   };
-  // Group sessions by date
+  // Group sessions by project (Hermes Desktop style), newest-active project first.
+  // Pinned rows stay on top; a project filter chip narrows to a single group.
   const groups=[];
   let curLabel=null,curItems=[];
   if(pinned.length) groups.push({label:'\u2605 Pinned',items:pinned,isPinned:true});
+  const _projById=new Map((_allProjects||[]).map(p=>[p.project_id,p]));
+  const _byProject=new Map();
   for(const s of unpinned){
-    const ts=_sessionSortTimestampMs(s);
-    const label=_sessionTimeBucketLabel(ts, now);
-    if(label!==curLabel){
-      if(curItems.length) groups.push({label:curLabel,items:curItems});
-      curLabel=label;curItems=[s];
-    } else { curItems.push(s); }
+    const pid=projectIdFor(s)||'';
+    if(!_byProject.has(pid)) _byProject.set(pid,[]);
+    _byProject.get(pid).push(s);
   }
-  if(curItems.length) groups.push({label:curLabel,items:curItems});
+  const _projectGroups=[..._byProject.entries()].map(([pid,items])=>{
+    const proj=_projById.get(pid);
+    return {pid,items,label:(proj&&proj.name)||'No project',color:proj&&proj.color,
+            ts:Math.max(...items.map(x=>_sessionSortTimestampMs(x)||0))};
+  }).sort((a,b)=>b.ts-a.ts);
+  for(const g of _projectGroups){
+    groups.push({label:g.label+' ('+g.items.length+')',items:g.items,projectId:g.pid,color:g.color});
+  }
   const flatSessionRows=[];
   for(const g of groups){
     if(_groupCollapsed[g.label]) continue;
@@ -11274,7 +11281,12 @@ function renderSessionListFromCache(){
     caret.textContent='\u25BE'; // down when expanded; rotated right when collapsed
     const label=document.createElement('span');
     label.textContent=g.label;
-    hdr.appendChild(caret);hdr.appendChild(label);
+    if(g.color){
+      const dot=document.createElement('span');
+      dot.className='color-dot';
+      dot.style.cssText='display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:'+g.color+';';
+      hdr.appendChild(caret);hdr.appendChild(dot);hdr.appendChild(label);
+    } else { hdr.appendChild(caret);hdr.appendChild(label); }
     const body=document.createElement('div');
     body.className='session-date-body';
     const isGroupCollapsed=Boolean(_groupCollapsed[g.label]);

@@ -12454,7 +12454,7 @@ def _load_cli_sessions_uncached(
         cli_session = {
             'session_id': sid,
             'title': _display_title,
-            'workspace': _cli_workspace(),
+            'workspace': (str(row.get('cwd') or '').strip() or _cli_workspace()),
             'model': row['model'] or None,
             'message_count': row['message_count'] or row['actual_message_count'] or 0,
             'created_at': row['started_at'],
