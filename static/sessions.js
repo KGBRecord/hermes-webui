@@ -5747,6 +5747,65 @@ function _setGroupByProject(on){
   try{ localStorage.setItem('hermes-group-by-project', on?'1':'0'); }catch(e){}
   renderSessionListFromCache();
 }
+
+function _closeGroupMenu(){
+  const m=document.getElementById('groupSessionsMenu');
+  if(m) m.remove();
+  const b=document.getElementById('btnGroupSessions');
+  if(b) b.setAttribute('aria-expanded','false');
+  document.removeEventListener('mousedown',_groupMenuOutside,true);
+  document.removeEventListener('keydown',_groupMenuKey,true);
+}
+function _groupMenuOutside(e){
+  const m=document.getElementById('groupSessionsMenu');
+  const b=document.getElementById('btnGroupSessions');
+  if(m&&!m.contains(e.target)&&!(b&&b.contains(e.target))) _closeGroupMenu();
+}
+function _groupMenuKey(e){ if(e.key==='Escape'){ _closeGroupMenu(); const b=document.getElementById('btnGroupSessions'); if(b) b.focus(); } }
+function _openGroupMenu(){
+  _closeGroupMenu();
+  const btn=document.getElementById('btnGroupSessions');
+  if(!btn) return;
+  const menu=document.createElement('div');
+  menu.id='groupSessionsMenu';
+  menu.className='group-sessions-menu';
+  menu.setAttribute('role','menu');
+  const mk=(label,on,fn)=>{
+    const it=document.createElement('button');
+    it.type='button';
+    it.className='group-sessions-item'+(on?' active':'');
+    it.setAttribute('role','menuitemradio');
+    it.setAttribute('aria-checked',on?'true':'false');
+    const tick=document.createElement('span'); tick.className='group-sessions-tick'; tick.textContent=on?'\u2713':'';
+    const txt=document.createElement('span'); txt.textContent=label;
+    it.appendChild(tick); it.appendChild(txt);
+    it.onclick=()=>{ _closeGroupMenu(); fn(); };
+    return it;
+  };
+  const head=document.createElement('div'); head.className='group-sessions-head'; head.textContent='Group by';
+  menu.appendChild(head);
+  menu.appendChild(mk('Project',_groupByProject,()=>_setGroupByProject(true)));
+  menu.appendChild(mk('Date',!_groupByProject,()=>_setGroupByProject(false)));
+  document.body.appendChild(menu);
+  const r=btn.getBoundingClientRect();
+  menu.style.top=(r.bottom+6)+'px';
+  menu.style.left=Math.max(8,Math.min(r.right-menu.offsetWidth,window.innerWidth-menu.offsetWidth-8))+'px';
+  btn.setAttribute('aria-expanded','true');
+  document.addEventListener('mousedown',_groupMenuOutside,true);
+  document.addEventListener('keydown',_groupMenuKey,true);
+  const first=menu.querySelector('.group-sessions-item.active')||menu.querySelector('.group-sessions-item');
+  if(first) first.focus();
+}
+(function _wireGroupButton(){
+  const wire=()=>{
+    const b=document.getElementById('btnGroupSessions');
+    if(!b||b.dataset.wired) return !!b;
+    b.dataset.wired='1';
+    b.onclick=(e)=>{ e.stopPropagation(); document.getElementById('groupSessionsMenu')?_closeGroupMenu():_openGroupMenu(); };
+    return true;
+  };
+  if(!wire()) document.addEventListener('DOMContentLoaded',wire);
+})();
 let _sessionSourceFilter = 'webui';  // 'webui' keeps WebUI chats separate from read-only CLI sessions
 
 function _restoreShowAllProfiles(){
@@ -10996,17 +11055,9 @@ function renderSessionListFromCache(){
   // Project filter bar — show when there are real projects OR there are
   // unassigned sessions (so the Unassigned chip has something to filter to).
   const hasUnprojected=_sidebarHasUnprojectedRows(profileFiltered, projectIdFor);
-  if(_allProjects.length>0||hasUnprojected){
+  if(false&&(_allProjects.length>0||hasUnprojected)){
     const bar=document.createElement('div');
     bar.className='project-bar';
-    const groupToggle=document.createElement('span');
-    groupToggle.className='project-chip group-toggle'+(_groupByProject?' active':'');
-    groupToggle.textContent=_groupByProject?'\u25A4 Group: Project':'\u25A4 Group: Date';
-    groupToggle.title='Toggle grouping: by project / by date';
-    groupToggle.setAttribute('role','switch');
-    groupToggle.setAttribute('aria-checked',_groupByProject?'true':'false');
-    groupToggle.onclick=()=>_setGroupByProject(!_groupByProject);
-    bar.appendChild(groupToggle);
     // "All" chip
     const allChip=document.createElement('span');
     allChip.className='project-chip'+(!_activeProject?' active':'');
