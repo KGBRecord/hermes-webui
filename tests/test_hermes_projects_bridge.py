@@ -42,8 +42,10 @@ def test_deepest_folder_wins_and_archived_ignored(tmp_path):
     hp.assign(rows, home)
     assert rows[0]["project_id"] == "hp:p_a"
     assert rows[1]["project_id"] == "hp:p_b"
-    assert "project_id" not in rows[2]
-    assert "project_id" not in rows[3]
+    home_pid = hp.default_project_id(hp.load(home))
+    assert home_pid and home_pid.startswith("hp:")
+    assert rows[2]["project_id"] == home_pid
+    assert rows[3]["project_id"] == home_pid
 
 
 def test_explicit_project_id_is_kept(tmp_path):
@@ -56,7 +58,7 @@ def test_explicit_project_id_is_kept(tmp_path):
 def test_projects_are_read_only_virtual(tmp_path):
     home = _make_home(tmp_path)
     projects = hp.as_webui_projects(home, "default")
-    assert {p["name"] for p in projects} == {"Outer", "Inner"}
+    assert {p["name"] for p in projects} == {"Outer", "Inner", "~"}
     assert all(p["project_id"].startswith("hp:") and p["readonly"] for p in projects)
     assert next(p for p in projects if p["name"] == "Inner")["color"] == "#111111"
 
@@ -76,3 +78,13 @@ def test_projects_db_is_never_written(tmp_path):
     hp.load(home)
     hp.assign([{"workspace": "/w/outer/x"}], home)
     assert (home / "projects.db").read_bytes() == before
+
+
+def test_every_row_gets_a_project_with_home_default(tmp_path):
+    home = _make_home(tmp_path)
+    rows = [{"workspace": ""}, {"workspace": None}, {"workspace": "/elsewhere/x"}, {}]
+    hp.assign(rows, home)
+    ids = {r["project_id"] for r in rows}
+    assert len(ids) == 1
+    default = next(p for p in hp.as_webui_projects(home, "default") if p["project_id"] in ids)
+    assert default["name"] == "~"

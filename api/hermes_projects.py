@@ -92,6 +92,7 @@ def _read(db: Path) -> list[dict]:
     return out
 
 
+DEFAULT_NAME = "~"
 AUTO_MIN_SESSIONS = 2
 AUTO_MAX = 40
 
@@ -137,6 +138,30 @@ def _read_auto(state_db: Path, declared: list[dict]) -> list[dict]:
     return out
 
 
+def _with_default(rows: list[dict]) -> list[dict]:
+    """Guarantee a default project: the one whose folder is the home dir, else a virtual ``~``."""
+    home = _home_dir()
+    if any(home in p["folders"] for p in rows):
+        return rows
+    return rows + [{
+        "hermes_id": "home",
+        "slug": "home",
+        "name": DEFAULT_NAME,
+        "color": _color_for("home"),
+        "icon": None,
+        "description": "default",
+        "folders": [home],
+    }]
+
+
+def default_project_id(projects: list[dict]) -> str | None:
+    home = _home_dir()
+    for p in projects:
+        if home in p["folders"]:
+            return ID_PREFIX + p["hermes_id"]
+    return None
+
+
 def load(hermes_home) -> list[dict]:
     """Declared + auto Hermes projects; ``[]`` when disabled, missing or unreadable."""
     if not enabled():
@@ -167,6 +192,7 @@ def load(hermes_home) -> list[dict]:
             rows = rows + _read_auto(state_db, rows)
         except Exception:
             logger.debug("hermes auto projects unavailable at %s", state_db, exc_info=True)
+    rows = _with_default(rows)
     with _CACHE_LOCK:
         _CACHE[key] = (stamp, rows)
     return rows
@@ -211,15 +237,16 @@ def project_id_for(projects: list[dict], workspace) -> str | None:
 
 
 def assign(rows: list[dict], hermes_home) -> int:
-    """Fill ``project_id`` on rows that have none, from their workspace. Returns count."""
+    """Fill ``project_id`` on rows that have none: owning folder, else the default ``~``."""
     projects = load(hermes_home)
     if not projects:
         return 0
+    fallback = default_project_id(projects)
     changed = 0
     for row in rows:
         if not isinstance(row, dict) or row.get("project_id"):
             continue
-        pid = project_id_for(projects, row.get("workspace"))
+        pid = project_id_for(projects, row.get("workspace")) or fallback
         if pid:
             row["project_id"] = pid
             row["project_source"] = "hermes"
