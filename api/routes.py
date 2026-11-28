@@ -3774,6 +3774,56 @@ def _build_session_list_cache_payload(
     }
 
 
+def _hermes_home_for_profile_name(profile):
+    from api import profiles as profiles_api
+    try:
+        if not profile or profile == "default":
+            return profiles_api.get_hermes_home_for_profile("default")
+        return profiles_api.get_hermes_home_for_profile(profile)
+    except Exception:
+        return None
+
+
+def _hermes_virtual_projects(active_profile, all_profiles) -> list:
+    """Hermes-declared projects (projects.db) as read-only WebUI projects."""
+    from api import hermes_projects
+    if not hermes_projects.enabled():
+        return []
+    names = [active_profile]
+    if all_profiles:
+        try:
+            from api import profiles as profiles_api
+            names = [p.get("name") for p in profiles_api.list_profiles_api() if p.get("name")] or names
+        except Exception:
+            pass
+    seen, out = set(), []
+    for name in names:
+        home = _hermes_home_for_profile_name(name)
+        if not home:
+            continue
+        for proj in hermes_projects.as_webui_projects(home, name):
+            if proj["project_id"] in seen:
+                continue
+            seen.add(proj["project_id"])
+            out.append(proj)
+    return out
+
+
+def _assign_hermes_projects(rows: list) -> None:
+    """Group sidebar rows by Hermes project via workspace; explicit project_id wins."""
+    from api import hermes_projects
+    if not hermes_projects.enabled():
+        return
+    by_profile: dict = {}
+    for row in rows:
+        if isinstance(row, dict) and not row.get("project_id"):
+            by_profile.setdefault(row.get("profile") or "default", []).append(row)
+    for profile, group in by_profile.items():
+        home = _hermes_home_for_profile_name(profile)
+        if home:
+            hermes_projects.assign(group, home)
+
+
 def _session_list_payload_to_response(payload: dict) -> dict:
     safe_merged = []
     runtime_rows = _session_list_cache_overlay_runtime_rows(payload.get("sessions", []) or [])
@@ -3792,6 +3842,7 @@ def _session_list_payload_to_response(payload: dict) -> dict:
     for s in runtime_rows:
         item = _sidebar_session_response_item(s, redact_enabled=_redact_enabled) if isinstance(s, dict) else {}
         safe_merged.append(item)
+    _assign_hermes_projects(safe_merged)
     safe_reference = []
     for s in payload.get("sidebar_reference_sessions", []) or []:
         item = _sidebar_session_response_item(s, redact_enabled=_redact_enabled) if isinstance(s, dict) else {}
@@ -19158,6 +19209,7 @@ def handle_get(handler, parsed) -> bool:
             scoped = [p for p in all_projects
                       if _profiles_match(p.get("profile"), active_profile)]
             other_profile_count = 0 if isolated_profile_mode else len(all_projects) - len(scoped)
+        scoped = list(scoped) + _hermes_virtual_projects(active_profile, all_profiles)
         return j(handler, {
             "projects": scoped,
             "all_profiles": all_profiles,
@@ -23397,6 +23449,8 @@ def handle_post(handler, parsed) -> bool:
         # authoritative profile match waits for the canonical session.
         target_pid = body.get("project_id") or None
         target = None
+        if target_pid and str(target_pid).startswith("hp:"):
+            return bad(handler, "Hermes projects are folder-based: change the session workspace to move it", 400)
         if target_pid:
             target = next(
                 (p for p in load_projects() if p["project_id"] == target_pid),

@@ -6432,7 +6432,7 @@ function _showBatchProjectPicker(openerEl){
       showToast('Removed from project');exitSessionSelectMode();await renderSessionList({deferWhileInteracting:false,keepProjectPicker:true});
     }catch(e){showToast('Move failed: '+(e.message||e));}
   };picker.appendChild(none);
-  for(const p of(_allProjects||[])){
+  for(const p of(_allProjects||[]).filter(x=>!x.readonly)){
     const item=_projectPickerItem();
     if(p.color){const dot=document.createElement('span');dot.className='color-dot';
       dot.style.cssText='width:6px;height:6px;border-radius:50%;background:'+p.color+';flex-shrink:0;';item.appendChild(dot);}
@@ -11031,7 +11031,7 @@ function renderSessionListFromCache(){
         clearTimeout(_pClickTimer);
         _pClickTimer=setTimeout(()=>{_pClickTimer=null;_setActiveProjectFilter(p.project_id);},220);
       };
-      chip.ondblclick=(e)=>{e.stopPropagation();clearTimeout(_pClickTimer);_pClickTimer=null;_startProjectRename(p,chip);};
+      chip.ondblclick=(e)=>{e.stopPropagation();clearTimeout(_pClickTimer);_pClickTimer=null;if(p.readonly)return;_startProjectRename(p,chip);};
       chip.oncontextmenu=(e)=>{e.preventDefault();_showProjectContextMenu(e,p,chip);};
       // Touch long-press → context menu (mobile UX: project chips can only be
       // deleted via the right-click menu, which has no touch equivalent).
@@ -13070,7 +13070,7 @@ function _showProjectPicker(session, anchorEl){
     };
     return item;
   };
-  for(const p of _allProjects){
+  for(const p of _allProjects.filter(x=>!x.readonly)){
     const item=_projectPickerChoice(p);
     if(item) picker.appendChild(item);
   }
@@ -14723,6 +14723,7 @@ function _startProjectRename(proj, chip){
 }
 
 function _showProjectContextMenu(e, proj, chip){
+  if(proj&&proj.readonly) return;
   document.querySelectorAll('.project-ctx-menu').forEach(el=>el.remove());
   const menu=document.createElement('div');
   menu.className='project-ctx-menu';
