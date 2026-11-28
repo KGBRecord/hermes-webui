@@ -3820,7 +3820,7 @@ function _clearSessionSourceTabCounts() {
 }
 
 function _requestedSessionSidebarSource() {
-  return window._showCliSessions ? _sessionSourceFilter : 'webui';
+  return 'all';
 }
 
 function _sessionListExcludeHiddenEnabled() {
@@ -5741,6 +5741,12 @@ let _archivedCliCount = 0;        // archived non-WebUI sessions not fetched unt
 let _archivedRowsLoadedLimit = SESSION_ARCHIVED_PAGE_SIZE;
 let _serverWebuiSessionCount = null;  // explicit server count for WebUI sessions
 let _serverCliSessionCount = null;    // explicit server count for CLI sessions
+let _groupByProject = (function(){ try{ return localStorage.getItem('hermes-group-by-project')!=='0'; }catch(e){ return true; } })();
+function _setGroupByProject(on){
+  _groupByProject=!!on;
+  try{ localStorage.setItem('hermes-group-by-project', on?'1':'0'); }catch(e){}
+  renderSessionListFromCache();
+}
 let _sessionSourceFilter = 'webui';  // 'webui' keeps WebUI chats separate from read-only CLI sessions
 
 function _restoreShowAllProfiles(){
@@ -10575,16 +10581,13 @@ function _partitionSidebarSessionRows(allMatched, activeSidForSidebar){
     if(!_showArchived&&s.archived) continue;
     sessionsRaw.push(s);
   }
-  if(_sessionSourceFilter==='cli' && !window._showCliSessions && cliSessionCount===0){
-    _sessionSourceFilter='webui';
-  }
-  const showCliOnly=_sessionSourceFilter==='cli';
-  const serverArchivedCount=showCliOnly?_archivedCliCount:_archivedWebuiCount;
+  const serverArchivedCount=Number(_archivedCliCount||0)+Number(_archivedWebuiCount||0);
+  const mergedSessionsRaw=[...webuiSessionsRaw,...cliSessionsRaw];
   return {
     cliSessionCount,
-    profileFiltered: showCliOnly ? cliProfileFiltered : webuiProfileFiltered,
-    sessionsRaw: showCliOnly ? cliSessionsRaw : webuiSessionsRaw,
-    archivedCount: Math.max(showCliOnly ? cliArchivedCount : webuiArchivedCount, Number(serverArchivedCount||0)),
+    profileFiltered: [...webuiProfileFiltered,...cliProfileFiltered],
+    sessionsRaw: mergedSessionsRaw,
+    archivedCount: Math.max(webuiArchivedCount+cliArchivedCount, serverArchivedCount),
     webuiReferenceRaw,
     cliReferenceRaw,
     webuiSessionsRaw,
@@ -10713,11 +10716,11 @@ function _renderSidebarRowsFromRawSessions(sessionsRaw, referenceSessionsRaw, pa
 // already partitioned view. Keeping this final projection shared prevents
 // overlay-owner qualification from drifting from the rows the sidebar paints.
 function _renderSidebarRowsFromPartition(partition){
-  const isCliView=_sessionSourceFilter==='cli';
-  const referenceRaw=isCliView?partition.cliReferenceRaw:partition.webuiReferenceRaw;
   return _renderSidebarRowsFromRawSessions(
     partition.sessionsRaw,
-    [...referenceRaw, ..._scopedSidebarReferenceRows(isCliView, partition.projectIdFor)],
+    [...partition.webuiReferenceRaw, ...partition.cliReferenceRaw,
+     ..._scopedSidebarReferenceRows(false, partition.projectIdFor),
+     ..._scopedSidebarReferenceRows(true, partition.projectIdFor)],
     partition.rowsById,
   );
 }
@@ -10975,7 +10978,7 @@ function renderSessionListFromCache(){
     const note=_renderSessionListLoadErrorNote();
     if(note) list.appendChild(note);
   }
-  if(window._showCliSessions || cliSessionCount>0){
+  if(false){
     const sourceTabs=document.createElement('div');
     sourceTabs.className='session-source-tabs';
     for(const filter of ['webui','cli']){
@@ -10996,6 +10999,14 @@ function renderSessionListFromCache(){
   if(_allProjects.length>0||hasUnprojected){
     const bar=document.createElement('div');
     bar.className='project-bar';
+    const groupToggle=document.createElement('span');
+    groupToggle.className='project-chip group-toggle'+(_groupByProject?' active':'');
+    groupToggle.textContent=_groupByProject?'\u25A4 Group: Project':'\u25A4 Group: Date';
+    groupToggle.title='Toggle grouping: by project / by date';
+    groupToggle.setAttribute('role','switch');
+    groupToggle.setAttribute('aria-checked',_groupByProject?'true':'false');
+    groupToggle.onclick=()=>_setGroupByProject(!_groupByProject);
+    bar.appendChild(groupToggle);
     // "All" chip
     const allChip=document.createElement('span');
     allChip.className='project-chip'+(!_activeProject?' active':'');
@@ -11196,20 +11207,32 @@ function renderSessionListFromCache(){
   const groups=[];
   let curLabel=null,curItems=[];
   if(pinned.length) groups.push({label:'\u2605 Pinned',items:pinned,isPinned:true});
-  const _projById=new Map((_allProjects||[]).map(p=>[p.project_id,p]));
-  const _byProject=new Map();
-  for(const s of unpinned){
-    const pid=projectIdFor(s)||'';
-    if(!_byProject.has(pid)) _byProject.set(pid,[]);
-    _byProject.get(pid).push(s);
-  }
-  const _projectGroups=[..._byProject.entries()].map(([pid,items])=>{
-    const proj=_projById.get(pid);
-    return {pid,items,label:(proj&&proj.name)||'No project',color:proj&&proj.color,
-            ts:Math.max(...items.map(x=>_sessionSortTimestampMs(x)||0))};
-  }).sort((a,b)=>b.ts-a.ts);
-  for(const g of _projectGroups){
-    groups.push({label:g.label+' ('+g.items.length+')',items:g.items,projectId:g.pid,color:g.color});
+  if(_groupByProject){
+    const _projById=new Map((_allProjects||[]).map(p=>[p.project_id,p]));
+    const _byProject=new Map();
+    for(const s of unpinned){
+      const pid=projectIdFor(s)||'';
+      if(!_byProject.has(pid)) _byProject.set(pid,[]);
+      _byProject.get(pid).push(s);
+    }
+    const _projectGroups=[..._byProject.entries()].map(([pid,items])=>{
+      const proj=_projById.get(pid);
+      return {pid,items,label:(proj&&proj.name)||t('project_picker_none'),color:proj&&proj.color,
+              ts:Math.max(...items.map(x=>_sessionSortTimestampMs(x)||0))};
+    }).sort((a,b)=>b.ts-a.ts);
+    for(const g of _projectGroups){
+      groups.push({label:g.label+' ('+g.items.length+')',items:g.items,projectId:g.pid,color:g.color});
+    }
+  } else {
+    for(const s of unpinned){
+      const ts=_sessionSortTimestampMs(s);
+      const label=_sessionTimeBucketLabel(ts, now);
+      if(label!==curLabel){
+        if(curItems.length) groups.push({label:curLabel,items:curItems});
+        curLabel=label;curItems=[s];
+      } else { curItems.push(s); }
+    }
+    if(curItems.length) groups.push({label:curLabel,items:curItems});
   }
   const flatSessionRows=[];
   for(const g of groups){
@@ -11330,7 +11353,7 @@ function renderSessionListFromCache(){
   }
   const archivePagingFilterActive=_sessionArchivePagingFilterActive();
   if(_showArchived&&!archivePagingFilterActive){
-    const activeArchivedTotal=_sessionSourceFilter==='cli'?_archivedCliCount:_archivedWebuiCount;
+    const activeArchivedTotal=Number(_archivedCliCount||0)+Number(_archivedWebuiCount||0);
     // #8245 re-gate (2026-10-19): the server total comes from the DERIVED bucket
     // (api/routes.py computes archived_cli_count with the ownership rule), so the
     // loaded count must use the same rule. Counting loaded rows with the raw
@@ -11344,9 +11367,7 @@ function renderSessionListFromCache(){
     const _archivedDisplayBucketMemo=new Map();
     const _archivedInBucket=(s)=>{
       if(!s||!s.archived) return false;
-      return _sessionSourceFilter==='cli'
-        ? !!_sidebarDisplayBucketIsCli(s, _archivedBucketRowsById, _archivedDisplayBucketMemo)
-        : !_sidebarDisplayBucketIsCli(s, _archivedBucketRowsById, _archivedDisplayBucketMemo);
+      return true;
     };
     const loadedArchivedCount=sidebarRows.filter(_archivedInBucket).length;
     const archiveLoadCapReached=Number(_archivedRowsLoadedLimit||0)>=SESSION_ARCHIVED_MAX_LOADED_LIMIT;

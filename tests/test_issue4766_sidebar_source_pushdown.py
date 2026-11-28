@@ -342,12 +342,12 @@ console.log(JSON.stringify({{ first, second, searchFiltered, projectFiltered, ca
 """
     body = _run_node(script)
 
-    assert body["first"] == "?sidebar_source=cli&exclude_hidden=1&all_profiles=1"
-    assert body["second"] == "?sidebar_source=webui&exclude_hidden=1&all_profiles=1&include_archived=1&archived_limit=100"
-    assert body["searchFiltered"] == "?sidebar_source=webui&exclude_hidden=1&all_profiles=1&include_archived=1"
-    assert body["projectFiltered"] == "?sidebar_source=webui&all_profiles=1&include_archived=1"
-    assert body["capped"] == "?sidebar_source=webui&exclude_hidden=1&all_profiles=1&include_archived=1&archived_limit=2000"
-    assert body["third"] == "?sidebar_source=webui&exclude_hidden=1"
+    assert body["first"] == "?sidebar_source=all&exclude_hidden=1&all_profiles=1"
+    assert body["second"] == "?sidebar_source=all&exclude_hidden=1&all_profiles=1&include_archived=1&archived_limit=100"
+    assert body["searchFiltered"] == "?sidebar_source=all&exclude_hidden=1&all_profiles=1&include_archived=1"
+    assert body["projectFiltered"] == "?sidebar_source=all&all_profiles=1&include_archived=1"
+    assert body["capped"] == "?sidebar_source=all&exclude_hidden=1&all_profiles=1&include_archived=1&archived_limit=2000"
+    assert body["third"] == "?sidebar_source=all&exclude_hidden=1"
 
 
 @pytest.mark.skipif(NODE is None, reason="node not on PATH")
@@ -398,8 +398,8 @@ console.log(JSON.stringify({{ calls }}));
     body = _run_node(script)
 
     assert body["calls"] == [
-        "?sidebar_source=webui&exclude_hidden=1&include_archived=1",
-        "?sidebar_source=webui&exclude_hidden=1&include_archived=1&archived_limit=100",
+        "?sidebar_source=all&exclude_hidden=1&include_archived=1",
+        "?sidebar_source=all&exclude_hidden=1&include_archived=1&archived_limit=100",
     ]
 
 
@@ -743,7 +743,7 @@ async function runCase(requestedSource, cachedSource) {{
 }}
 (async () => {{
   const mismatch = await runCase('cli', 'webui');
-  const match = await runCase('webui', 'webui');
+  const match = await runCase('all', 'all');
   console.log(JSON.stringify({{ mismatch, match }}));
 }})().catch(error => {{
   console.error(error);
@@ -756,7 +756,7 @@ async function runCase(requestedSource, cachedSource) {{
     assert body["mismatch"]["scope"] == {
         "profile": "default",
         "allProfiles": False,
-        "sidebarSource": "cli",
+        "sidebarSource": "all",
         "excludeHidden": True,
     }
     assert body["mismatch"]["webui"] is None
@@ -766,16 +766,16 @@ async function runCase(requestedSource, cachedSource) {{
     assert body["mismatch"]["inflightKeys"] == ["webui-live"]
     assert body["mismatch"]["cleared"] == []
     assert body["mismatch"]["render"]["inflightKeys"] == ["webui-live"]
-    assert body["match"]["sessions"] == ["webui-1"]
+    assert body["match"]["sessions"] == ["all-1"]
     assert body["match"]["scope"] == {
         "profile": "default",
         "allProfiles": False,
-        "sidebarSource": "webui",
+        "sidebarSource": "all",
         "excludeHidden": True,
     }
     assert body["match"]["webui"] == 11
     assert body["match"]["cli"] == 5
-    assert body["match"]["render"]["sessions"] == ["webui-1"]
+    assert body["match"]["render"]["sessions"] == ["all-1"]
 
 
 def test_payload_row_count_regression(monkeypatch):
