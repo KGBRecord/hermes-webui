@@ -1137,6 +1137,16 @@ def resolve_trusted_workspace(path: str | Path | None = None, profile: str | Pat
     except Exception:
         pass
 
+    # (B2) Trusted if it is, or is inside, a folder the user declared as a Hermes
+    #      project (projects.db). The user registered those folders in Hermes itself,
+    #      so they need no second registration here. System roots were rejected above.
+    try:
+        from api import hermes_projects
+        if hermes_projects.path_is_in_declared_project(candidate, profile=profile):
+            return candidate
+    except Exception:
+        pass
+
     # (C) Trusted if it is equal to or under the boot-time DEFAULT_WORKSPACE.
     #     In Docker deployments HERMES_WEBUI_DEFAULT_WORKSPACE is often set to a
     #     volume mount outside the user's home (e.g. /data/workspace).  That path

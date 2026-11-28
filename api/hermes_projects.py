@@ -330,3 +330,71 @@ def assign(rows: list[dict], hermes_home) -> int:
             row["project_source"] = "hermes"
             changed += 1
     return changed
+
+
+def _project_folders(hermes_home) -> list[str]:
+    """Real paths of Hermes project folders: declared ones plus safe auto roots (read-only).
+
+    Auto-project roots are added only when they are not umbrella directories (see
+    ``_safe_auto_roots``).
+    """
+    folders: list[str] = []
+    pdb = Path(hermes_home).expanduser() / "projects.db"
+    if pdb.exists():
+        try:
+            conn = sqlite3.connect(f"file:{pdb}?mode=ro", uri=True, timeout=2)
+            try:
+                rows = conn.execute(
+                    "SELECT pf.path FROM project_folders pf JOIN projects p ON p.id = pf.project_id "
+                    "WHERE p.archived = 0"
+                ).fetchall()
+            finally:
+                conn.close()
+            folders += [r[0] for r in rows if r[0]]
+        except Exception:
+            pass
+    declared = [os.path.realpath(f) for f in dict.fromkeys(folders)]
+    return declared + _safe_auto_roots(hermes_home, declared)
+
+
+def _is_ancestor(parent: str, child: str) -> bool:
+    return child != parent and child.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def _safe_auto_roots(hermes_home, declared: list[str]) -> list[str]:
+    """Auto-project roots Hermes derived from sessions the user really ran, minus catch-alls.
+
+    A root that contains a declared folder or another auto root (``/Volumes/CV3/Projects``)
+    is an umbrella directory, not a project, and would widen the sandbox: it is dropped.
+    """
+    try:
+        roots = [os.path.realpath(n["path"]) for n in build(hermes_home)["projects"]
+                 if n.get("isAuto") and n.get("path") and n.get("sessionCount", 0) > 0]
+    except Exception:
+        return []
+    roots = list(dict.fromkeys(roots))
+    everything = roots + declared
+    return [r for r in roots if not any(_is_ancestor(r, other) for other in everything)]
+
+
+def path_is_in_declared_project(candidate, profile=None) -> bool:
+    """True when ``candidate`` is a Hermes project folder (declared, or a safe auto root) or inside one.
+
+    Never trusts ``/`` or the user's home as a project folder (a catch-all project must
+    not widen the sandbox); the caller already rejected system roots.
+    """
+    if not enabled():
+        return False
+    try:
+        from api import profiles as profiles_api
+        home = profiles_api.get_hermes_home_for_profile(profile) if profile else profiles_api.get_active_hermes_home()
+    except Exception:
+        return False
+    target = os.path.realpath(str(candidate))
+    too_broad = {os.sep, os.path.realpath(os.path.expanduser("~"))}
+    for folder in _project_folders(home):
+        if folder in too_broad:
+            continue
+        if target == folder or target.startswith(folder.rstrip(os.sep) + os.sep):
+            return True
+    return False

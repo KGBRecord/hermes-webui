@@ -129,3 +129,32 @@ def test_hermes_databases_are_never_written(tmp_path, monkeypatch):
     hp.as_webui_projects(home, "default")
     hp.assign([{"session_id": "s_outer"}], home)
     assert {n: (home / n).read_bytes() for n in before} == before
+
+
+@needs_agent
+def test_workspace_trust_follows_declared_projects(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    monkeypatch.setattr(
+        "api.profiles.get_active_hermes_home", lambda: home, raising=False
+    )
+    assert hp.path_is_in_declared_project(work / "outer" / "inner")
+    assert hp.path_is_in_declared_project(work / "outer" / "inner" / "deeper_does_not_matter")
+    assert not hp.path_is_in_declared_project(work)
+    assert not hp.path_is_in_declared_project(tmp_path)
+    assert not hp.path_is_in_declared_project("/")
+    assert not hp.path_is_in_declared_project(os.path.expanduser("~"))
+
+
+@needs_agent
+def test_umbrella_auto_roots_never_widen_trust(tmp_path, monkeypatch):
+    home = _make_home(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    folders = hp._project_folders(home)
+    assert str(work.resolve()) not in folders
+    assert str(tmp_path.resolve()) not in folders
+
+
+def test_disabled_never_trusts(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_WEBUI_HERMES_PROJECTS", "0")
+    assert hp.path_is_in_declared_project(tmp_path) is False
